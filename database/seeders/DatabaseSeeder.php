@@ -18,6 +18,9 @@ class DatabaseSeeder extends Seeder
             ReviewSeeder::class,
             FavoriteSeeder::class,
             NotificationSeeder::class,
+            Phase6AccessSeeder::class,
+            Phase8FinanceSeeder::class,
+            Phase8DemoOperationsSeeder::class,
         ]);
     }
 }

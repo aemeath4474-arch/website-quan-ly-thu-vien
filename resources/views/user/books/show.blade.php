@@ -12,7 +12,26 @@
                 @auth<form method="POST" action="{{ route('favorites.toggle',$book) }}">@csrf<button class="btn btn-outline-dark rounded-pill px-4">♡ Yêu thích</button></form>@else<a class="btn btn-outline-dark rounded-pill px-4" href="{{ route('login') }}">♡ Đăng nhập để lưu</a>@endauth
                 <a class="btn btn-primary rounded-pill px-4" href="#order-form">Mượn / thuê sách</a>
             </div>
+            @auth
+            <div class="card border-0 bg-light rounded-4 mt-3"><div class="card-body"><h5 class="h6 fw-bold">Thêm vào giỏ đặt mượn</h5><p class="small text-muted">Có thể đặt nhiều đầu sách với ngày nhận/trả riêng cho từng sách.</p><form method="POST" action="{{ route('reservation-cart.add',$book) }}" class="row g-2 align-items-end">@csrf
+                <div class="col-6 col-md-2"><label class="form-label small">Hình thức</label><select class="form-select" name="transaction_type"><option value="borrow">Mượn</option><option value="rent">Thuê</option></select></div><div class="col-6 col-md-2"><label class="form-label small">Số lượng</label><input class="form-control" type="number" name="quantity" min="1" max="2" value="1" required></div>
+                <div class="col-4 col-md-3"><label class="form-label small">Ngày nhận</label><input class="form-control" type="date" name="pickup_date" min="{{ now()->toDateString() }}" value="{{ now()->addDay()->toDateString() }}" required></div>
+                <div class="col-4 col-md-3"><label class="form-label small">Ngày trả</label><input class="form-control" type="date" name="due_date" min="{{ now()->addDays(2)->toDateString() }}" value="{{ now()->addDays(15)->toDateString() }}" required></div>
+                <div class="col-6 col-md-2"><label class="form-label small">Giờ nhận</label><input class="form-control" type="time" name="pickup_time"></div>
+                <div class="col-6 col-md-2"><button class="btn btn-outline-primary w-100">Thêm vào giỏ</button></div>
+            </form><a class="small d-inline-block mt-2" href="{{ route('reservation-cart.index') }}">Xem giỏ đặt mượn</a></div></div>
+            @else<a class="btn btn-outline-primary mt-3" href="{{ route('login') }}">Đăng nhập để đặt mượn nhiều sách</a>@endauth
             @include('user.books._order-form')
+            @if($book->available_copies < 1)
+                @auth
+                <div class="card border-0 bg-light rounded-4 mt-3"><div class="card-body"><h5 class="h6 fw-bold">Đặt trước khi sách có sẵn</h5><p class="small text-muted">Bạn sẽ được xếp hàng theo thời điểm đăng ký. Nhân viên sẽ thông báo khi sách sẵn sàng.</p><form method="POST" action="{{ route('reservations.store',$book) }}" class="d-flex flex-wrap gap-2 align-items-end">@csrf<div><label class="form-label small">Số lượng</label><input class="form-control" type="number" name="quantity" min="1" max="5" value="1" required></div><div class="flex-grow-1"><label class="form-label small">Ghi chú</label><input class="form-control" name="note" maxlength="500" placeholder="Ghi chú (không bắt buộc)"></div><button class="btn btn-primary">Đặt trước</button></form></div></div>
+                @else<a href="{{ route('login') }}" class="btn btn-outline-primary mt-3">Đăng nhập để đặt trước</a>@endauth
+            @endif
+            @if($book->available_copies < 1)
+                @auth
+                <div class="card border-0 bg-light rounded-4 mt-3"><div class="card-body"><h5 class="h6 fw-bold">Đặt trước khi sách có sẵn</h5><p class="small text-muted">Bạn sẽ được xếp hàng theo thời điểm đăng ký. Nhân viên sẽ thông báo khi sách sẵn sàng.</p><form method="POST" action="{{ route('reservations.store',$book) }}" class="d-flex flex-wrap gap-2 align-items-end">@csrf<div><label class="form-label small">Số lượng</label><input class="form-control" type="number" name="quantity" min="1" max="5" value="1" required></div><div class="flex-grow-1"><label class="form-label small">Ghi chú</label><input class="form-control" name="note" maxlength="500" placeholder="Ghi chú (không bắt buộc)"></div><button class="btn btn-primary">Đặt trước</button></form></div></div>
+                @else<a href="{{ route('login') }}" class="btn btn-outline-primary mt-3">Đăng nhập để đặt trước</a>@endauth
+            @endif
             <hr class="my-4"><h5>Thông tin sách</h5><div class="row g-3 small"><div class="col-sm-6"><span class="text-muted">ISBN:</span> {{ $book->isbn }}</div><div class="col-sm-6"><span class="text-muted">Nhà xuất bản:</span> {{ $book->publisher ?: 'Chưa cập nhật' }}</div><div class="col-sm-6"><span class="text-muted">Năm xuất bản:</span> {{ $book->publication_year ?: 'Chưa cập nhật' }}</div><div class="col-sm-6"><span class="text-muted">Thể loại:</span> {{ $book->category?->name }}</div></div>
             <h5 class="mt-4">Giới thiệu</h5><p class="text-muted lh-lg">{{ $book->description ?: 'Thông tin giới thiệu đang được cập nhật.' }}</p>
         </div>

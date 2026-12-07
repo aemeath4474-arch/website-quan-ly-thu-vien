@@ -22,3 +22,9 @@
 .review-comment-cell{min-width:220px;max-width:420px;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:991.98px){.admin-sidebar{position:static;max-height:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}.admin-sidebar>div:first-child{grid-column:1/-1}.admin-sidebar-divider{display:none}.admin-main{width:100%}}
 @media(max-width:575.98px){.admin-sidebar{grid-template-columns:1fr;padding:12px}.admin-sidebar a{padding:9px 10px}.admin-layout{padding-left:12px!important;padding-right:12px!important}.admin-layout .table td,.admin-layout .table th{padding:.7rem .65rem}}
+
+
+/* Small live counters for pending admin work */
+.admin-sidebar a { display: flex; align-items: center; gap: .55rem; }
+.admin-sidebar a .admin-pending-badge { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #dc3545; color: #fff; font-size: .7rem; line-height: 1; font-weight: 700; }
+.admin-sidebar a.active .admin-pending-badge { background: #fff; color: #dc3545; }

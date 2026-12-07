@@ -5,6 +5,7 @@ use App\Models\Payment;
 use App\Models\BankStatementTransaction;
 use App\Models\BookNotification;
 use App\Services\BankTransferMatcher;
+use App\Services\FinanceLedgerService;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
@@ -32,12 +33,12 @@ class PaymentController extends Controller {
   $awaitingVerification=Payment::where('status','pending')->where('verification_status','submitted')->count();
   return view('admin.payments.index',compact('payments','pendingAmount','receivedAmount','awaitingVerification','matchErrors','matchIds'));
  }
- public function complete(Request $request, Payment $payment, BankTransferMatcher $matcher):RedirectResponse {
+ public function complete(Request $request, Payment $payment, BankTransferMatcher $matcher, FinanceLedgerService $ledger):RedirectResponse {
   $data=$request->validate([
    'bank_transaction_id'=>['required','integer','exists:bank_statement_transactions,id'],
   ]);
   try {
-   DB::transaction(function()use($payment,$data,$matcher,$request){
+   DB::transaction(function()use($payment,$data,$matcher,$request,$ledger){
     $locked=Payment::whereKey($payment->id)->lockForUpdate()->firstOrFail();
     $bank=BankStatementTransaction::whereKey($data['bank_transaction_id'])->lockForUpdate()->firstOrFail();
     $errors=$matcher->match($locked,$bank);
@@ -47,6 +48,9 @@ class PaymentController extends Controller {
       'status'=>'completed','payment_method'=>'bank_transfer','verification_status'=>'verified',
       'transaction_code'=>$bank->transaction_id,'verification_note'=>null,'paid_at'=>$bank->transaction_at,
     ]);
+    \App\Models\Deposit::where('payment_reference',(string)$locked->id)->update(['status'=>'paid','paid_at'=>$bank->transaction_at]);
+    $ledger->recordPayment($locked->fresh('order'), $request->user()->id);
+    app(\App\Services\AuditService::class)->record('finance.payment.verified',$locked,null,['amount'=>$locked->amount,'bank_transaction_id'=>$bank->id],$request->user()->id);
     BookNotification::create([
      'user_id'=>$locked->order->user_id,'title'=>'Thanh toán chuyển khoản đã được xác nhận',
      'message'=>'Đã đối soát khoản thanh toán cho đơn '.$locked->order->order_code.' ('.number_format((float)$locked->amount,0,',','.').' đ).',

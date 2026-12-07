@@ -14,6 +14,9 @@ return [
     |
     */
 
+    'vnpay' => ['url' => env('VNPAY_URL'), 'tmn_code' => env('VNPAY_TMN_CODE'), 'hash_secret' => env('VNPAY_HASH_SECRET'), 'return_url' => env('VNPAY_RETURN_URL')],
+    'momo' => ['endpoint' => env('MOMO_ENDPOINT'), 'partner_code' => env('MOMO_PARTNER_CODE'), 'access_key' => env('MOMO_ACCESS_KEY'), 'secret_key' => env('MOMO_SECRET_KEY'), 'return_url' => env('MOMO_RETURN_URL'), 'ipn_url' => env('MOMO_IPN_URL')],
+    'shipping' => ['webhook_secret' => env('SHIPPING_WEBHOOK_SECRET'), 'quote_url' => env('SHIPPING_QUOTE_URL'), 'api_token' => env('SHIPPING_API_TOKEN')],
     'postmark' => [
         'token' => env('POSTMARK_TOKEN'),
     ],

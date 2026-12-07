@@ -17,7 +17,7 @@ class BorrowOrderController extends Controller
     {
         BorrowOrderItem::whereIn('status', ['borrowing', 'approved'])->whereNull('returned_date')->whereDate('due_date', '<', today())->update(['status' => 'overdue']);
         BorrowOrder::where('status', 'borrowing')->whereHas('items', fn($q) => $q->where('status', 'overdue'))->update(['status' => 'overdue']);
-        $orders = BorrowOrder::with(['items.book','payments'])->where('user_id', auth()->id())->latest()->paginate(10);
+        $orders = BorrowOrder::with(['items.book','payments','shippingEvents','deliveryEvidences'])->where('user_id', auth()->id())->latest()->paginate(10);
         return view('user.orders.index', compact('orders'));
     }
 
@@ -48,6 +48,9 @@ class BorrowOrderController extends Controller
                 'status' => 'pending',
                 'total_amount' => $price * (int) $data['quantity'],
                 'note' => $data['note'] ?? null,
+                'recipient_name' => auth()->user()->name,
+                'recipient_phone' => auth()->user()->phone,
+                'shipping_address' => auth()->user()->address,
             ]);
 
             $order->items()->create([

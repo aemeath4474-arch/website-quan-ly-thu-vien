@@ -24,6 +24,9 @@
                 <dt class="col-5">Số tiền</dt><dd class="col-7 fw-bold text-success">{{ number_format($payment->amount,0,',','.') }} đ</dd>
                 <dt class="col-5">Nội dung CK</dt><dd class="col-7 fw-bold user-select-all">{{ $payment->transferContent() }}</dd>
             </dl>
+            @if($payment->status === 'pending')
+                <div class="border-top pt-3 mt-3"><p class="fw-semibold mb-2">Hoặc thanh toán trực tuyến</p><form method="POST" action="{{ route('my-payments.gateway',$payment) }}" class="d-flex gap-2">@csrf<select name="gateway" class="form-select" required><option value="vnpay">VNPay</option><option value="momo">MoMo</option></select><button class="btn btn-outline-primary">Tiếp tục</button></form><p class="small text-muted mt-2">Chỉ sử dụng khi quản trị viên đã cấu hình thông tin merchant và URL callback trong môi trường máy chủ.</p></div>
+            @endif
             @if($payment->status === 'completed')<div class="alert alert-success">Đã thanh toán · {{ $payment->paid_at?->format('d/m/Y H:i') }}</div>
             @elseif($payment->verification_status === 'submitted')<div class="alert alert-info">Đã gửi mã giao dịch <strong>{{ $payment->customer_transaction_code }}</strong>. Admin đang đối soát; chưa được ghi nhận đã thu.</div>
             @else

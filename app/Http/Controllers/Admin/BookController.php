@@ -19,7 +19,7 @@ class BookController extends Controller
         if ($request->filled('q')) {
             $term = trim($request->q);
             $query->where(fn($q) => $q->where('title','like',"%{$term}%")
-                ->orWhere('isbn','like',"%{$term}%")
+                ->orWhere('isbn','like',"%{$term}%")->orWhere('barcode','like',"%{$term}%")
                 ->orWhere('publisher','like',"%{$term}%"));
         }
         if ($request->filled('category_id')) $query->where('category_id',$request->category_id);
@@ -70,8 +70,54 @@ class BookController extends Controller
             if ($book->cover_image) Storage::disk('public')->delete($book->cover_image);
             $data['cover_image'] = $request->file('cover_image')->store('books','public');
         }
-        $book->update($data);
-        $book->authors()->sync($authorIds);
+        \Illuminate\Support\Facades\DB::transaction(function () use ($book, $data, $authorIds) {
+            $oldTotal = (int) $book->total_copies;
+            $oldAvailable = (int) $book->available_copies;
+            $newTotal = (int) $data['total_copies'];
+            $newAvailable = (int) $data['available_copies'];
+            $totalDelta = $newTotal - $oldTotal;
+            $availableDelta = $newAvailable - $oldAvailable;
+            $stocks = \App\Models\InventoryStock::where('book_id', $book->id)->orderBy('inventory_location_id')->lockForUpdate()->get();
+            if ($totalDelta < 0 && $availableDelta !== $totalDelta) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['total_copies' => 'Khi giảm tổng bản sách, cần giảm tương ứng số bản khả dụng. Hãy dùng phiếu kho để xử lý sách đang mượn, hỏng hoặc mất.']);
+            }
+            if ($totalDelta === 0 && $availableDelta > 0) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['available_copies' => 'Để đưa sách từ trạng thái không khả dụng trở lại lưu thông, hãy xử lý qua kiểm kê/phiếu kho.']);
+            }
+            if ($totalDelta > 0 && $availableDelta > $totalDelta) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['available_copies' => 'Số bản khả dụng tăng vượt số bản vật lý nhập thêm; hãy dùng phiếu nhập kho hoặc kiểm kê.']);
+            }
+            if ($totalDelta > 0 || $availableDelta > 0) {
+                $main = \App\Models\InventoryLocation::where('code', 'MAIN')->first();
+                if ($main) {
+                    $stock = \App\Models\InventoryStock::firstOrCreate(['inventory_location_id' => $main->id, 'book_id' => $book->id], ['quantity' => 0, 'available_quantity' => 0]);
+                    $stock->increment('quantity', max(0, $totalDelta));
+                    if ($availableDelta > 0) $stock->increment('available_quantity', $availableDelta);
+                }
+            }
+            if ($totalDelta > 0 && $availableDelta < 0) {
+                $remaining = abs($availableDelta);
+                foreach ($stocks as $stock) { $take = min($remaining, (int) $stock->available_quantity); if ($take > 0) { $stock->decrement('available_quantity', $take); $remaining -= $take; } if ($remaining === 0) break; }
+                if ($remaining > 0) throw \Illuminate\Validation\ValidationException::withMessages(['available_copies' => 'Tồn khả dụng tại kho không đủ để điều chỉnh.']);
+            }
+            if ($totalDelta < 0) {
+                $remaining = abs($totalDelta);
+                foreach ($stocks as $stock) {
+                    $take = min($remaining, (int) $stock->available_quantity);
+                    if ($take > 0) { $stock->decrement('quantity', $take); $stock->decrement('available_quantity', $take); $remaining -= $take; }
+                    if ($remaining === 0) break;
+                }
+                if ($remaining > 0) throw \Illuminate\Validation\ValidationException::withMessages(['total_copies' => 'Tồn khả dụng theo vị trí kho không đủ để giảm số lượng.']);
+            } elseif ($totalDelta === 0 && $availableDelta < 0) {
+                $remaining = abs($availableDelta);
+                foreach ($stocks as $stock) { $take = min($remaining, (int) $stock->available_quantity); if ($take > 0) { $stock->decrement('available_quantity', $take); $remaining -= $take; } if ($remaining === 0) break; }
+                if ($remaining > 0) throw \Illuminate\Validation\ValidationException::withMessages(['available_copies' => 'Tồn khả dụng tại kho không đủ để điều chỉnh.']);
+            } elseif ($totalDelta === 0 && $availableDelta > 0 && ($stocks->sum('available_quantity') + $availableDelta) > $stocks->sum('quantity')) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['available_copies' => 'Số lượng khả dụng vượt quá tồn vật lý trong kho.']);
+            }
+            $book->update($data);
+            $book->authors()->sync($authorIds);
+        });
         return redirect()->route('admin.books.index')->with('success','Đã cập nhật thông tin sách.');
     }
 
@@ -92,6 +138,7 @@ class BookController extends Controller
             'category_id'=>['required','exists:categories,id'],
             'title'=>['required','string','max:255'],
             'isbn'=>['required','string','max:20',Rule::unique('books','isbn')->ignore($book?->id)],
+            'barcode'=>['nullable','string','max:80',Rule::unique('books','barcode')->ignore($book?->id)],
             'publisher'=>['nullable','string','max:150'],
             'publication_year'=>['nullable','integer','min:1000','max:'.(date('Y')+1)],
             'description'=>['nullable','string'],

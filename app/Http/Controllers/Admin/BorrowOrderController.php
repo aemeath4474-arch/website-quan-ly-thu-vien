@@ -62,7 +62,7 @@ class BorrowOrderController extends Controller
     public function show(BorrowOrder $order): View
     {
         $this->refreshOverdueStatuses();
-        $order->load(['user', 'items.book', 'payments']);
+        $order->load(['user', 'items.book', 'payments', 'shippingEvents']);
         return view('admin.orders.show', compact('order'));
     }
 
@@ -83,11 +83,18 @@ class BorrowOrderController extends Controller
                     if ($book->status !== 'active' || $book->available_copies < $item->quantity) {
                         throw new \RuntimeException('Sách "' . $book->title . '" không còn đủ số lượng.');
                     }
+                    $stock = \App\Models\InventoryStock::where('book_id', $book->id)
+                        ->where('available_quantity', '>=', $item->quantity)->orderBy('inventory_location_id')
+                        ->lockForUpdate()->first();
+                    if (!$stock) throw new \RuntimeException('Không tìm thấy vị trí kho có đủ số sách khả dụng.');
+                    $availableBefore = (int) $stock->available_quantity;
+                    $stock->decrement('available_quantity', $item->quantity);
                     $book->decrement('available_copies', $item->quantity);
+                    $this->logBorrowStockMovement($stock, $book, $item->quantity, 'issue', $availableBefore, $availableBefore - (int) $item->quantity, 'Xuất khả dụng khi duyệt đơn ' . $lockedOrder->order_code, $lockedOrder->order_code);
                     $days = $lockedOrder->transaction_type === 'rent' ? 7 : 14;
-                    $item->update(['status' => 'borrowing', 'borrow_date' => today(), 'due_date' => today()->addDays($days)]);
+                    $item->update(['status' => 'borrowing', 'borrow_date' => today(), 'due_date' => today()->addDays($days), 'inventory_location_id' => $stock->inventory_location_id]);
                 }
-                $lockedOrder->update(['status' => 'borrowing', 'approved_at' => now()]);
+                $lockedOrder->update(['status' => 'borrowing', 'approved_at' => now(), 'shipping_status' => 'pending']);
                 if ($lockedOrder->transaction_type === 'rent' && (float) $lockedOrder->total_amount > 0) {
                     $lockedOrder->payments()->create([
                         'amount' => $lockedOrder->total_amount,
@@ -131,17 +138,18 @@ class BorrowOrderController extends Controller
         return back()->with('success', 'Đã xác nhận trả toàn bộ sách trong đơn.');
     }
 
-    public function returnItem(BorrowOrder $order, BorrowOrderItem $item): RedirectResponse
+    public function returnItem(Request $request, BorrowOrder $order, BorrowOrderItem $item): RedirectResponse
     {
         abort_unless((int) $item->order_id === (int) $order->id, 404);
+        $condition = $request->validate(['return_condition' => ['required', 'in:good,damaged,lost'], 'damage_fee' => ['nullable', 'numeric', 'min:0', 'max:100000000']]);
         try {
-            DB::transaction(function () use ($order, $item) {
+            DB::transaction(function () use ($order, $item, $condition) {
                 $lockedOrder = BorrowOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
                 $lockedItem = BorrowOrderItem::whereKey($item->id)->lockForUpdate()->firstOrFail();
                 if (!in_array($lockedOrder->status, ['borrowing', 'overdue'], true)) {
                     throw new \RuntimeException('Đơn không ở trạng thái đang mượn.');
                 }
-                $this->returnSingleItem($lockedItem);
+                $this->returnSingleItem($lockedItem, $condition['return_condition'], (float) ($condition['damage_fee'] ?? 0));
                 $this->syncOrderReturnStatus($lockedOrder);
             });
         } catch (\Throwable $e) {
@@ -166,28 +174,74 @@ class BorrowOrderController extends Controller
         return back()->with('success', 'Đã cập nhật hạn trả sách.');
     }
 
-    private function returnSingleItem(BorrowOrderItem $item): void
+    private function returnSingleItem(BorrowOrderItem $item, string $condition = 'good', float $damageFee = 0): void
     {
-        if ($item->returned_date) {
-            return;
-        }
+        if ($item->returned_date) return;
         $book = $item->book()->lockForUpdate()->firstOrFail();
-        $book->increment('available_copies', $item->quantity);
-        $daysLate = $item->due_date && today()->greaterThan($item->due_date) ? (int) $item->due_date->diffInDays(today()) : 0;
-        $lateFee = $daysLate * 5000 * $item->quantity;
+        if ($condition === 'good') {
+            if ((int) $book->available_copies + (int) $item->quantity > (int) $book->total_copies) {
+                throw new \RuntimeException('Số bản khả dụng sau khi trả vượt tổng số bản; cần đối soát dữ liệu sách.');
+            }
+            $book->increment('available_copies', $item->quantity);
+            if ($item->inventory_location_id) {
+                $stock = \App\Models\InventoryStock::where('inventory_location_id', $item->inventory_location_id)->where('book_id', $book->id)->lockForUpdate()->firstOrFail();
+                $availableBefore = (int) $stock->available_quantity;
+                if ($availableBefore + (int) $item->quantity > (int) $stock->quantity) {
+                    throw new \RuntimeException('Tồn khả dụng tại vị trí kho sẽ vượt tồn vật lý; cần đối soát kho.');
+                }
+                $stock->increment('available_quantity', $item->quantity);
+                $this->logBorrowStockMovement($stock, $book, $item->quantity, 'receipt', $availableBefore, $availableBefore + (int) $item->quantity, 'Nhận lại sách tốt từ đơn ' . $item->order->order_code, $item->order->order_code);
+            }
+        } elseif ($condition === 'lost') {
+            if (!$item->inventory_location_id) {
+                throw new \RuntimeException('Phiếu mượn chưa được gắn vị trí kho; không thể ghi nhận sách mất.');
+            }
+            $stock = \App\Models\InventoryStock::where('inventory_location_id', $item->inventory_location_id)
+                ->where('book_id', $book->id)->lockForUpdate()->firstOrFail();
+            if ((int) $book->total_copies < (int) $item->quantity || (int) $stock->quantity < (int) $item->quantity) {
+                throw new \RuntimeException('Tồn vật lý không đủ để ghi giảm số sách mất; cần đối soát kho.');
+            }
+            $physicalBefore = (int) $stock->quantity;
+            $stock->decrement('quantity', $item->quantity);
+            $book->decrement('total_copies', $item->quantity);
+            $this->logBorrowStockMovement($stock, $book, (int) $item->quantity, 'issue', (int) $stock->available_quantity, (int) $stock->available_quantity, 'Ghi giảm sách mất khi trả đơn ' . $item->order->order_code, $item->order->order_code, $physicalBefore, $physicalBefore - (int) $item->quantity);
+        } elseif ($condition === 'damaged' && $item->inventory_location_id) {
+            $stock = \App\Models\InventoryStock::where('inventory_location_id', $item->inventory_location_id)
+                ->where('book_id', $book->id)->lockForUpdate()->firstOrFail();
+            $this->logBorrowStockMovement($stock, $book, (int) $item->quantity, 'issue', (int) $stock->available_quantity, (int) $stock->available_quantity, 'Tiếp nhận sách hỏng, giữ ngoài lưu thông từ đơn ' . $item->order->order_code, $item->order->order_code);
+        }
+        // Damaged copies remain in total physical stock but are not returned to available_copies.
+        $lateFee = app(\App\Services\PricingService::class)->calculateLateFee($item->due_date, now(), (int) $item->quantity);
+        $daysLate = $lateFee > 0 ? 1 : 0;
         $item->update([
-            'returned_date' => today(),
-            'late_fee' => $lateFee,
+            'returned_date' => today(), 'late_fee' => $lateFee,
+            'return_condition' => $condition, 'damage_fee' => $damageFee,
             'status' => $daysLate > 0 ? 'returned_late' : 'returned',
         ]);
         if ($lateFee > 0) {
-            $item->order->payments()->create([
-                'amount' => $lateFee,
-                'payment_type' => 'late_fee',
-                'payment_method' => 'cash',
-                'status' => 'pending',
-            ]);
+            $item->order->payments()->create(['amount' => $lateFee, 'payment_type' => 'late_fee', 'payment_method' => 'cash', 'status' => 'pending']);
         }
+        if ($damageFee > 0) {
+            $item->order->payments()->create(['amount' => $damageFee, 'payment_type' => 'other', 'payment_method' => 'cash', 'status' => 'pending']);
+        }
+    }
+
+    private function logBorrowStockMovement(\App\Models\InventoryStock $stock, \App\Models\Book $book, int $quantity, string $type, int $availableBefore, int $availableAfter, string $note, string $reference, ?int $physicalBefore = null, ?int $physicalAfter = null): void
+    {
+        \App\Models\InventoryTransaction::create([
+            'transaction_code' => 'BOR-' . now()->format('ymdHis') . '-' . \Illuminate\Support\Str::upper(\Illuminate\Support\Str::random(5)),
+            'inventory_location_id' => $stock->inventory_location_id,
+            'book_id' => $book->id,
+            'created_by' => auth()->id() ?: (int) \App\Models\User::where('role', 'admin')->orderBy('id')->value('id'),
+            'type' => $type,
+            'quantity' => $quantity,
+            'quantity_before' => $physicalBefore ?? (int) $stock->quantity,
+            'quantity_after' => $physicalAfter ?? (int) $stock->quantity,
+            'available_quantity_before' => $availableBefore,
+            'available_quantity_after' => $availableAfter,
+            'reference' => $reference,
+            'note' => $note,
+        ]);
     }
 
     private function syncOrderReturnStatus(BorrowOrder $order): void
