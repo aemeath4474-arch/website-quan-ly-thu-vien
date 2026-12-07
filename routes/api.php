@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\AuthorController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BorrowOrderController;
 use App\Http\Controllers\Api\FavoriteController;
+use App\Http\Controllers\Api\ChatbotController;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
@@ -44,3 +45,5 @@ Route::post('/favorites/{book}', [FavoriteController::class, 'store']);
 Route::delete('/favorites/{book}', [FavoriteController::class, 'destroy']);
 
 });
+Route::post('/chatbot', [ChatbotController::class, 'chat'])
+    ->middleware('throttle:5,1');

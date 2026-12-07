@@ -27,4 +27,5 @@
 <main>@yield('content')</main>
 <footer class="site-footer mt-5"><div class="container py-5"><div class="row g-4"><div class="col-md-5"><a class="navbar-brand brand text-white" href="{{ route('home') }}"><span class="brand-mark">B</span> bookhub</a><p class="text-white-50 mt-3 mb-0">Mở ra thế giới tri thức, từng trang sách một.</p></div><div class="col-md-3"><h6>Khám phá</h6><a href="{{ route('books.index') }}">Tất cả sách</a>@auth<a href="{{ route('favorites.index') }}">Sách yêu thích</a>@endauth</div><div class="col-md-4"><h6>Bookhub</h6><p class="text-white-50">Nền tảng quản lý và kết nối bạn đọc với những cuốn sách hay.</p></div></div><hr class="border-secondary mt-4"><div class="small text-white-50">© {{ date('Y') }} Bookhub. All rights reserved.</div></div></footer>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>@stack('scripts')
+@include('partials.chatbot')
 </body></html>
