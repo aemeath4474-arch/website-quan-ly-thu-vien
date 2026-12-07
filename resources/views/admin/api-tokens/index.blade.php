@@ -1,0 +1,4 @@
+@extends('layouts.admin')
+@section('admin-content')
+<div class="container-fluid py-3"><h1 class="h4 mb-3">API access tokens</h1><p class="text-muted">Token chỉ hiển thị một lần khi tạo. Không chia sẻ token trong mã nguồn hoặc nhật ký.</p><div class="table-responsive"><table class="table"><thead><tr><th>Người dùng</th><th>Tên</th><th>Đã dùng gần nhất</th><th>Hết hạn</th><th></th></tr></thead><tbody>@foreach($tokens as $token)<tr><td>{{ $token->user?->name }}</td><td>{{ $token->name }}</td><td>{{ $token->last_used_at }}</td><td>{{ $token->expires_at }}</td><td><form method="POST" action="{{ route('admin.api-tokens.revoke',$token) }}">@csrf @method('DELETE')<button class="btn btn-sm btn-outline-danger">Thu hồi</button></form></td></tr>@endforeach</tbody></table></div>{{ $tokens->links() }}</div>
+@endsection
